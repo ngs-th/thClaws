@@ -5950,21 +5950,33 @@ pub async fn run_repl(mut config: AppConfig) -> Result<()> {
                             continue;
                         }
                     };
-                    match new_provider.list_models().await {
-                        Ok(models) if !models.is_empty() => {
-                            let ok = models.iter().any(|m| m.id == resolved);
-                            if !ok {
-                                println!(
-                                    "{COLOR_YELLOW}unknown model '{resolved}' — try /models to see what's available{COLOR_RESET}"
-                                );
-                                continue;
+                    // If the model is known to the local catalogue (user cache
+                    // or embedded baseline), trust it and skip the remote
+                    // /models round-trip.  Providers occasionally lag behind
+                    // their own model launches (e.g. Z.ai shipped glm-5.2
+                    // before listing it under GET /models), and a local
+                    // catalogue entry is sufficient signal that the id is
+                    // intentional rather than a typo.
+                    let known_locally = crate::model_catalogue::EffectiveCatalogue::load()
+                        .lookup_exact(&resolved)
+                        .is_some();
+                    if !known_locally {
+                        match new_provider.list_models().await {
+                            Ok(models) if !models.is_empty() => {
+                                let ok = models.iter().any(|m| m.id == resolved);
+                                if !ok {
+                                    println!(
+                                        "{COLOR_YELLOW}unknown model '{resolved}' — try /models to see what's available{COLOR_RESET}"
+                                    );
+                                    continue;
+                                }
                             }
+                            // Empty list or unsupported list_models → accept the
+                            // switch since we can't disprove the model. The
+                            // Agent-SDK provider (local claude subprocess) doesn't
+                            // implement listing.
+                            _ => {}
                         }
-                        // Empty list or unsupported list_models → accept the
-                        // switch since we can't disprove the model. The
-                        // Agent-SDK provider (local claude subprocess) doesn't
-                        // implement listing.
-                        _ => {}
                     }
                     // Snapshot the existing conversation BEFORE rebuilding the
                     // agent — we feed it back into the new agent so the user
